@@ -1,0 +1,77 @@
+name: Build VoceChat APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter 3.7.12
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.7.12'
+          channel: 'stable'
+          cache: true
+
+      - name: Prepare Android signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            PASS="${KEYSTORE_PASSWORD:-vocechat123456}"
+            ALIAS="${KEY_ALIAS:-vocechat}"
+          else
+            PASS="vocechat123456"
+            ALIAS="vocechat"
+            keytool -genkeypair -v \
+              -keystore android/app/release.jks \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=VoceChat, OU=Chat, O=Syun, L=CN, S=CN, C=CN"
+          fi
+          cat > android/key.properties <<EOF
+          storePassword=$PASS
+          keyPassword=$PASS
+          keyAlias=$ALIAS
+          storeFile=release.jks
+          EOF
+
+      - name: Get Flutter dependencies
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Build Release APK (arm64 + universal)
+        run: |
+          flutter build apk --release --split-per-abi
+          flutter build apk --release
+
+      - name: List built APKs
+        run: ls -lh build/app/outputs/flutter-apk/
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoceChat-Syun-APK
+          path: build/app/outputs/flutter-apk/*release.apk
+          if-no-files-found: error
